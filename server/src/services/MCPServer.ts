@@ -92,7 +92,9 @@ export class MCPServer {
       });
       
       if (this.transport) {
-        this.mcp.connect(this.transport);
+        // Awaited: tools/list may only follow the initialize handshake, and a
+        // failure to start the process must reach the catch below.
+        await this.mcp.connect(this.transport);
       } else {
         throw new Error("Failed to create transport connection");
       }
@@ -128,5 +130,13 @@ export class MCPServer {
    */
   isConnected(): boolean {
     return this.transport !== null;
+  }
+
+  /**
+   * Closes the connection, which stops the MCP server process
+   */
+  async close(): Promise<void> {
+    this.transport = null;
+    await this.mcp.close();
   }
 } 
