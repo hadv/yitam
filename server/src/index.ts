@@ -21,6 +21,7 @@ import conversationRoutes from './routes/conversations';
 import adminRoutes from './routes/admin';
 import CacheFactory from './cache/CacheFactory';
 import { ContextEngine } from './services/ContextEngine';
+import { McpSession } from './services/McpSession';
 import { getContextConfig } from './config/contextEngine';
 
 // Load environment variables
@@ -293,37 +294,26 @@ io.on('connection', (socket: Socket) => {
     });
   }
 
+  // This socket's MCP client: the tools (RAG) and the persona go through it.
+  // Connecting takes seconds; chat messages wait for it with mcp.ready().
+  const mcpServerPath = process.env.MCP_SERVER_PATH?.trim();
+  const mcp = new McpSession(mcpServerPath, apiKey => new MCPClient(apiKey), socket.id);
+
+  if (mcpServerPath && socket.data.user.apiKey) {
+    mcp.connect(socket.data.user.apiKey);
+  } else {
+    console.log(`[${socket.id}] No MCP server path or API key yet: MCP connects once both are there`);
+  }
+
   // Handle API key updates
   socket.on('update-api-key', (apiKey: string) => {
     socket.data.user.apiKey = apiKey;
     anthropic = new Anthropic({
       apiKey: apiKey,
     });
+    // A socket opened without a key has no MCP client until now.
+    mcp.connect(apiKey);
   });
-
-  // Initialize MCP client for this connection if needed
-  let mcpClient: MCPClient | null = null;
-  let mcpConnected = false;
-
-  // Only try to connect to MCP if path is provided and not empty and API key is available
-  if (process.env.MCP_SERVER_PATH && process.env.MCP_SERVER_PATH.trim() !== '' && socket.data.user.apiKey) {
-    mcpClient = new MCPClient(socket.data.user.apiKey);
-    mcpClient.connectToServer(process.env.MCP_SERVER_PATH)
-      .then(connected => {
-        mcpConnected = connected;
-        if (connected) {
-          console.log('Successfully connected to MCP server');
-        } else {
-          console.log('Failed to connect to MCP server, falling back to direct Claude API');
-        }
-      })
-      .catch(err => {
-        console.error('Error connecting to MCP server:', err);
-        console.log('Falling back to direct Claude API');
-      });
-  } else {
-    console.log('No MCP server path provided or API key not available, using direct Claude API when key is provided');
-  }
 
   // Handle legal document requests
   socket.on('get-legal-document', (documentType: string) => {
@@ -342,10 +332,11 @@ io.on('connection', (socket: Socket) => {
   });
 
   // Get available personas when requested
-  socket.on('get-personas', () => {
+  socket.on('get-personas', async () => {
     console.log('Available personas requested');
-    
-    if (mcpClient && mcpConnected) {
+
+    const mcpClient = await mcp.ready();
+    if (mcpClient) {
       const personas = mcpClient.getAvailablePersonas();
       socket.emit('available-personas', personas);
     } else {
@@ -458,8 +449,10 @@ io.on('connection', (socket: Socket) => {
       // Flag to track if a content safety error occurred
       let safetyErrorOccurred = false;
       
-      // Check if MCP client is connected and use it if available
-      if (mcpClient && mcpConnected) {
+      // Use the MCP client, waiting for it if it is still connecting: without
+      // it the reply has neither tools (RAG) nor the persona.
+      const mcpClient = await mcp.ready();
+      if (mcpClient) {
         try {
           // Get optimized context from context engine if available
           let optimizedContext: Array<{ role: 'user' | 'assistant'; content: string }> | undefined;
@@ -627,6 +620,9 @@ io.on('connection', (socket: Socket) => {
           }
         }
       } else {
+        if (mcpServerPath) {
+          console.warn(`[${socket.id}] MCP not connected: answering without tools (RAG) or persona`);
+        }
         try {
           // Use Context Engine if available, otherwise fall back to direct Anthropic API
           let stream;
@@ -989,6 +985,8 @@ Tiêu đề:`;
   // Handle user disconnection
   socket.on('disconnect', () => {
     console.log('User disconnected:', socket.id);
+    // Each socket spawned its own MCP server process; stop it.
+    mcp.close();
   });
 });
 

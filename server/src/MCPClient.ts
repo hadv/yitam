@@ -116,6 +116,13 @@ export class MCPClient {
   isConnected(): boolean {
     return this.mcpServer.isConnected();
   }
+
+  /**
+   * Closes the connection, which stops the MCP server process
+   */
+  async close(): Promise<void> {
+    await this.mcpServer.close();
+  }
   
   getCurrentChatId(): string {
     return this.conversation.getCurrentChatId();
