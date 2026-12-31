@@ -61,9 +61,6 @@ app.use('/api/conversations', conversationRoutes);
 // Serve uploaded images statically (public access for image display)
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// Serve test files (for debugging)
-app.use(express.static(path.join(__dirname, '../../')));
-
 // Add admin routes (requires admin access code)
 app.use('/api/admin', adminRoutes);
 
